@@ -218,6 +218,41 @@ func (m *Manager) ListGroupingSubjects() ([]string, error) {
 	return subjects, nil
 }
 
+// CountNamespaceLocalRBAC returns the number of namespace-local roles plus role
+// assignments to a direct principal in the namespace. Removal of a namespace
+// entity is blocked while this is non-zero.
+func (m *Manager) CountNamespaceLocalRBAC(namespace string) (int, error) {
+	roles, err := m.GetRoles()
+	if err != nil {
+		return 0, fmt.Errorf("GetRoles: %w", err)
+	}
+	count := 0
+	for name := range roles {
+		if namespacing.NamespaceFromQualified(name) == namespace {
+			count++
+		}
+	}
+	subjects, err := m.ListGroupingSubjects()
+	if err != nil {
+		return 0, fmt.Errorf("ListGroupingSubjects: %w", err)
+	}
+	for _, s := range subjects {
+		user, prefix, err := conv.GetUserAndPrefix(s)
+		if err != nil {
+			continue
+		}
+		// Direct users only; group assignments are global, matching the delete
+		// cascade, so a namespace-named group can't block its removal.
+		if prefix != string(authentication.AuthTypeDb) && prefix != string(authentication.AuthTypeOIDC) {
+			continue
+		}
+		if namespacing.NamespaceFromQualified(user) == namespace {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (m *Manager) RemovePermissions(roleName string, permissions []*authorization.Policy) error {
 	m.restoreLock.RLock()
 	defer m.restoreLock.RUnlock()
